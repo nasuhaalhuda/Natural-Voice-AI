@@ -4,6 +4,7 @@ import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 
 dotenv.config();
 
@@ -24,43 +25,43 @@ const ai = new GoogleGenAI({
   },
 });
 
-// Canonical Gemini 3.8 TTS Prebuilt Voices
-// Female anchors: Aoede, Kore, Zephyr, Despina, Callirrhoe, Autonoe, Leda, Sulafat, Pulcherrima, Vindemiatrix
-// Male anchors: Puck, Charon, Fenrir, Orus, Algieba, Enceladus, Iapetus, Rasalgethi, Schedar, Umbriel
+// Verified Gemini 3.8 TTS Prebuilt Anchors for consistent male/female vocal distinction:
+// Verified Female anchors: Aoede (~200Hz warm), Kore (~300Hz bright), Zephyr (soft/calm)
+// Verified Male anchors: Charon (~130-155Hz deep baritone), Fenrir (deep resonant), Puck (~165Hz casual male)
 const VOICE_MAPPING: Record<string, { baseVoice: string; gender: 'male' | 'female'; styleHint: string }> = {
   // Female Voices
-  'Aoede': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Warm, elegant, confident, natural cadence' },
-  'Kore': { baseVoice: 'Kore', gender: 'female', styleHint: 'Bright, cheerful, enthusiastic, crisp tone' },
-  'Zephyr': { baseVoice: 'Zephyr', gender: 'female', styleHint: 'Calm, gentle, soothing, relaxed flow' },
-  'Despina': { baseVoice: 'Despina', gender: 'female', styleHint: 'Warm, articulate, storyteller cadence' },
-  'Callirrhoe': { baseVoice: 'Callirrhoe', gender: 'female', styleHint: 'Friendly, clear, engaging presenter' },
-  'Autonoe': { baseVoice: 'Autonoe', gender: 'female', styleHint: 'Professional, articulate, corporate tone' },
-  'Leda': { baseVoice: 'Leda', gender: 'female', styleHint: 'Soft, empathetic, warm and emotional' },
-  'Sulafat': { baseVoice: 'Sulafat', gender: 'female', styleHint: 'Energetic, modern influencer, persuasive' },
-  'Pulcherrima': { baseVoice: 'Pulcherrima', gender: 'female', styleHint: 'Melodic, smooth, poetic narrator' },
-  'Vindemiatrix': { baseVoice: 'Vindemiatrix', gender: 'female', styleHint: 'Polished, trustworthy news anchor' },
+  'Aoede': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Warm, elegant, confident adult female voice' },
+  'Kore': { baseVoice: 'Kore', gender: 'female', styleHint: 'Bright, cheerful, enthusiastic young female voice' },
+  'Zephyr': { baseVoice: 'Zephyr', gender: 'female', styleHint: 'Calm, gentle, soothing, relaxed female voice' },
+  'Despina': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Warm, articulate female storyteller cadence' },
+  'Callirrhoe': { baseVoice: 'Kore', gender: 'female', styleHint: 'Friendly, clear, engaging female presenter' },
+  'Autonoe': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Professional, articulate corporate female tone' },
+  'Leda': { baseVoice: 'Zephyr', gender: 'female', styleHint: 'Soft, empathetic, warm emotional female voice' },
+  'Sulafat': { baseVoice: 'Kore', gender: 'female', styleHint: 'Energetic, modern female influencer, persuasive' },
+  'Pulcherrima': { baseVoice: 'Zephyr', gender: 'female', styleHint: 'Melodic, smooth, poetic female narrator' },
+  'Vindemiatrix': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Polished, trustworthy female news anchor' },
   'Achernar': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Inspiring, warm female voice with clear diction' },
   'Erinome': { baseVoice: 'Kore', gender: 'female', styleHint: 'Vibrant, dynamic young female voice' },
   'Gacrux': { baseVoice: 'Zephyr', gender: 'female', styleHint: 'Soft, serene, comforting female voice' },
-  'Laomedeia': { baseVoice: 'Despina', gender: 'female', styleHint: 'Sophisticated, pleasant female narrator' },
+  'Laomedeia': { baseVoice: 'Aoede', gender: 'female', styleHint: 'Sophisticated, pleasant female narrator' },
 
-  // Male Voices
-  'Puck': { baseVoice: 'Puck', gender: 'male', styleHint: 'Warm, casual, authentic conversational male voice' },
-  'Charon': { baseVoice: 'Charon', gender: 'male', styleHint: 'Deep, authoritative, serious male baritone' },
-  'Fenrir': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Resonant, powerful, energetic male voice' },
-  'Orus': { baseVoice: 'Orus', gender: 'male', styleHint: 'Articulate, confident, friendly male narrator' },
-  'Algieba': { baseVoice: 'Algieba', gender: 'male', styleHint: 'Modern, crisp, podcast host male voice' },
-  'Enceladus': { baseVoice: 'Enceladus', gender: 'male', styleHint: 'Bold, decisive, commercial voiceover male' },
-  'Iapetus': { baseVoice: 'Iapetus', gender: 'male', styleHint: 'Calm, grounded, documentary narrator male' },
-  'Rasalgethi': { baseVoice: 'Rasalgethi', gender: 'male', styleHint: 'Deep, smooth, magnetic male voice' },
-  'Schedar': { baseVoice: 'Schedar', gender: 'male', styleHint: 'Strong, broadcast news male anchor' },
-  'Umbriel': { baseVoice: 'Umbriel', gender: 'male', styleHint: 'Casual, upbeat, friendly tech presenter male' },
+  // Male Voices (strictly anchored to deep/masculine male voices)
+  'Puck': { baseVoice: 'Puck', gender: 'male', styleHint: 'Warm, casual, conversational masculine male voice' },
+  'Charon': { baseVoice: 'Charon', gender: 'male', styleHint: 'Deep, authoritative, heavy baritone male voice' },
+  'Fenrir': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Resonant, powerful, energetic masculine male voice' },
+  'Orus': { baseVoice: 'Charon', gender: 'male', styleHint: 'Articulate, confident, mature male narrator' },
+  'Algieba': { baseVoice: 'Puck', gender: 'male', styleHint: 'Modern, crisp, podcast host male voice' },
+  'Enceladus': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Bold, decisive, commercial male voiceover' },
+  'Iapetus': { baseVoice: 'Charon', gender: 'male', styleHint: 'Calm, grounded, deep documentary male narrator' },
+  'Rasalgethi': { baseVoice: 'Charon', gender: 'male', styleHint: 'Deep, smooth, magnetic bass-baritone male voice' },
+  'Schedar': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Strong, broadcast news male anchor' },
+  'Umbriel': { baseVoice: 'Puck', gender: 'male', styleHint: 'Casual, upbeat, friendly tech presenter male' },
   'Achird': { baseVoice: 'Puck', gender: 'male', styleHint: 'Approachable, warm Indonesian commercial male' },
   'Algenib': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Resonant, motivating, bold male voice' },
   'Alnilam': { baseVoice: 'Charon', gender: 'male', styleHint: 'Deep, commanding, formal male voice' },
-  'Sadachbia': { baseVoice: 'Orus', gender: 'male', styleHint: 'Engaging, storybook male narrator' },
-  'Sadaltager': { baseVoice: 'Algieba', gender: 'male', styleHint: 'Punchy, conversational male creator' },
-  'Zubenelgenubi': { baseVoice: 'Enceladus', gender: 'male', styleHint: 'Rich, steady, persuasive male voiceover' },
+  'Sadachbia': { baseVoice: 'Puck', gender: 'male', styleHint: 'Engaging, storybook male narrator' },
+  'Sadaltager': { baseVoice: 'Fenrir', gender: 'male', styleHint: 'Punchy, conversational male creator' },
+  'Zubenelgenubi': { baseVoice: 'Charon', gender: 'male', styleHint: 'Rich, steady, persuasive deep male voiceover' },
 };
 
 function resolveVoiceConfig(voiceName: string, requestedGender?: string) {
@@ -69,15 +70,68 @@ function resolveVoiceConfig(voiceName: string, requestedGender?: string) {
   }
   // If voice is a clone or unrecognized:
   if (requestedGender === 'male') {
-    return { baseVoice: 'Puck', gender: 'male' as const, styleHint: 'Warm, natural male voice' };
+    return { baseVoice: 'Charon', gender: 'male' as const, styleHint: 'Deep, natural masculine male voice' };
   }
   return { baseVoice: 'Aoede', gender: 'female' as const, styleHint: 'Clear, natural female voice' };
 }
 
-// In-memory TTS Cache to make voice previews and repeated phrases lightning-fast
+function isQuotaError(err: any): boolean {
+  const errMsg = err?.message || '';
+  return (
+    err?.status === 429 ||
+    errMsg.includes('429') ||
+    errMsg.includes('quota') ||
+    errMsg.includes('RESOURCE_EXHAUSTED') ||
+    errMsg.includes('limit: 10')
+  );
+}
+
+// Memory + Disk TTS Cache to make previews persistent and avoid burning daily quota
+const TTS_CACHE_DIR = '/tmp/naturalvoiceai-tts-cache';
+try {
+  fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+} catch {
+  // Ignore if tmp dir creation fails
+}
+
 const ttsCache = new Map<string, { audioBase64: string; mimeType: string }>();
 
-// 1. Single Speaker TTS endpoint (gemini-3.8-flash-lite-tts)
+function getCachedTts(cacheKey: string): { audioBase64: string; mimeType: string } | null {
+  if (ttsCache.has(cacheKey)) {
+    return ttsCache.get(cacheKey)!;
+  }
+  try {
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+    const filePath = path.join(TTS_CACHE_DIR, `${hash}.json`);
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (parsed?.audioBase64) {
+        ttsCache.set(cacheKey, parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore disk cache read errors
+  }
+  return null;
+}
+
+function setCachedTts(cacheKey: string, value: { audioBase64: string; mimeType: string }) {
+  if (ttsCache.size > 200) {
+    const firstKey = ttsCache.keys().next().value;
+    if (firstKey) ttsCache.delete(firstKey);
+  }
+  ttsCache.set(cacheKey, value);
+  try {
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+    const filePath = path.join(TTS_CACHE_DIR, `${hash}.json`);
+    fs.writeFileSync(filePath, JSON.stringify(value));
+  } catch {
+    // Ignore disk cache write errors
+  }
+}
+
+// 1. Single Speaker TTS endpoint (gemini-3.8-flash-lite-tts with gemini-3.8-flash-tts fallback)
 app.post('/api/tts', async (req, res) => {
   try {
     const { text, voice, style, lang = 'id', gender, promptModifier } = req.body;
@@ -87,14 +141,15 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const resolved = resolveVoiceConfig(voice, gender);
-    const cacheKey = `${resolved.baseVoice}_${resolved.gender}_${lang}_${text.trim()}_${style || ''}_${promptModifier || ''}`;
+    const cacheKey = `v2_${voice}_${resolved.baseVoice}_${resolved.gender}_${lang}_${text.trim()}_${style || ''}_${promptModifier || ''}`;
 
-    if (ttsCache.has(cacheKey)) {
-      return res.json(ttsCache.get(cacheKey));
+    const cached = getCachedTts(cacheKey);
+    if (cached) {
+      return res.json(cached);
     }
 
     const langName = lang === 'en' ? 'English' : (lang === 'ms' ? 'Malay (Bahasa Melayu)' : 'Indonesian (Bahasa Indonesia)');
-    const voiceGenderLabel = resolved.gender === 'male' ? 'male' : 'female';
+    const voiceGenderLabel = resolved.gender === 'male' ? 'deep masculine adult male' : 'clear feminine adult female';
     const styleDirective = [
       `Spoken in ${langName}`,
       `${voiceGenderLabel} voice`,
@@ -104,30 +159,44 @@ app.post('/api/tts', async (req, res) => {
       .filter(Boolean)
       .join(', ');
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: text.trim(),
-              speechMetadata: {
-                style: styleDirective,
+    const callModel = async (modelName: string) => {
+      return ai.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: text.trim(),
+                speechMetadata: {
+                  style: styleDirective,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: resolved.baseVoice },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: resolved.baseVoice },
           },
         },
-      },
-    });
+      });
+    };
+
+    let response;
+    try {
+      response = await callModel('gemini-3.8-flash-lite-tts');
+    } catch (primaryErr: any) {
+      if (isQuotaError(primaryErr)) {
+        console.warn('gemini-3.8-flash-lite-tts quota reached, falling back to gemini-3.8-flash-tts');
+        response = await callModel('gemini-3.8-flash-tts');
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const part = response.candidates?.[0]?.content?.parts?.[0];
     const audioBase64 = part?.inlineData?.data;
@@ -138,30 +207,18 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const result = { audioBase64, mimeType };
-    // Keep cache reasonable
-    if (ttsCache.size > 200) {
-      const firstKey = ttsCache.keys().next().value;
-      if (firstKey) ttsCache.delete(firstKey);
-    }
-    ttsCache.set(cacheKey, result);
+    setCachedTts(cacheKey, result);
 
     res.json(result);
   } catch (err: any) {
     console.error('Error generating TTS:', err);
-    const errMsg = err?.message || '';
-    if (
-      err?.status === 429 ||
-      errMsg.includes('429') ||
-      errMsg.includes('quota') ||
-      errMsg.includes('RESOURCE_EXHAUSTED') ||
-      errMsg.includes('limit: 10')
-    ) {
+    if (isQuotaError(err)) {
       return res.json({
         quotaExceeded: true,
         message: 'Batas kuota harian Gemini TTS Free Tier (10 request/hari) telah tercapai.',
       });
     }
-    res.status(500).json({ error: errMsg || 'Gagal membuat audio voice over.' });
+    res.status(500).json({ error: err?.message || 'Gagal membuat audio voice over.' });
   }
 });
 

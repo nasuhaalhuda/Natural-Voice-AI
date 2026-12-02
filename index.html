@@ -705,6 +705,19 @@
                                         </div>
                                         <p class="text-[11px] text-zinc-400 pt-1">💡 Tips: Jika izin mikrofon belum aktif di peramban, Anda juga bisa langsung mengunggah file audio melalui tab <strong>Unggah File Audio</strong>.</p>
                                     </div>
+
+                                    <!-- Inline Mic Permission Help Banner -->
+                                    <div id="mic-permission-alert" class="hidden p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 space-y-2">
+                                        <p class="font-bold flex items-center gap-1.5">
+                                            <span>🎙️ Izin Mikrofon Belum Aktif</span>
+                                        </p>
+                                        <p class="text-amber-900 leading-relaxed">
+                                            Akses mikrofon diblokir oleh peramban atau perangkat Anda. Klik ikon gembok/mikrofon di bilah alamat peramban untuk mengizinkannya, lalu muat ulang halaman — atau langsung unggah file rekaman suara Anda.
+                                        </p>
+                                        <button type="button" id="mic-fallback-upload-btn" class="px-3.5 py-2 bg-[#800020] hover:bg-[#600318] text-white font-bold rounded-lg text-xs transition-colors cursor-pointer">
+                                            Pilih &amp; Unggah File Audio Sekarang
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <!-- Audio Player for Selected/Recorded Sample -->
@@ -1605,6 +1618,10 @@
                 const data = await res.json();
                 if (data.quotaExceeded) {
                     console.info("Gemini TTS 429 quota reached, switching to instant speech preview");
+                    if (!window.__previewQuotaNotified) {
+                        window.__previewQuotaNotified = true;
+                        showToast("Kuota harian Gemini TTS (10x/hari) tercapai — memutar preview suara peramban.", false);
+                    }
                     fallbackWebSpeech(voiceName, previewText, voiceGender);
                     return;
                 }
@@ -1625,6 +1642,63 @@
         fallbackWebSpeech(voiceName, previewText, voiceGender);
     }
 
+    // Pre-warm daftar suara browser agar langsung tersedia saat dibutuhkan
+    let cachedBrowserVoices = [];
+    if ('speechSynthesis' in window) {
+        const refreshBrowserVoices = () => {
+            cachedBrowserVoices = window.speechSynthesis.getVoices() || [];
+        };
+        refreshBrowserVoices();
+        if (typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+            window.speechSynthesis.onvoiceschanged = refreshBrowserVoices;
+        }
+    }
+
+    function selectBrowserSpeechVoice(isFemale, langCode) {
+        if (!('speechSynthesis' in window)) return null;
+        const availableVoices = window.speechSynthesis.getVoices();
+        const voicesList = (availableVoices && availableVoices.length > 0) ? availableVoices : cachedBrowserVoices;
+        if (!voicesList || voicesList.length === 0) return null;
+
+        const langPrefix = (langCode || 'id-ID').slice(0, 2).toLowerCase();
+        const maleRegex = /\b(male|pria|laki|ardi|andika|osman|rizwan|david|george|mark|daniel|james|alex|fred|aaron|arthur|oliver|guy|christopher|eric|roger|steffan|budi|puck|charon|fenrir)\b/i;
+        const femaleRegex = /\b(female|wanita|perempuan|gadis|damayanti|yasmin|zira|siti|ayu|eva|aria|jenny|samantha|victoria|karen|moira|tessa|fiona|kore|aoede|zephyr)\b/i;
+
+        // Kumpulkan suara bahasa target, atau Melayu sebagai alternatif terdekat Bahasa Indonesia
+        const exactLangVoices = voicesList.filter(v => v.lang && v.lang.toLowerCase().startsWith(langPrefix));
+        const relatedVoices = (langPrefix === 'id')
+            ? voicesList.filter(v => v.lang && /^ms/i.test(v.lang))
+            : (langPrefix === 'ms' ? voicesList.filter(v => v.lang && /^id/i.test(v.lang)) : []);
+        const regionalPool = [...exactLangVoices, ...relatedVoices];
+
+        if (isFemale) {
+            const explicitFemale = regionalPool.find(v => femaleRegex.test(v.name) || /google bahasa indonesia/i.test(v.name));
+            if (explicitFemale) return explicitFemale;
+            const localFemale = regionalPool.find(v => v.localService && !maleRegex.test(v.name));
+            if (localFemale) return localFemale;
+            if (regionalPool.length > 0) return regionalPool[0];
+            return voicesList.find(v => femaleRegex.test(v.name)) || voicesList[0];
+        } else {
+            // 1. Cari suara pria asli di bahasa target / serumpun
+            const explicitMale = regionalPool.find(v => maleRegex.test(v.name));
+            if (explicitMale) return explicitMale;
+
+            // 2. Cari suara lokal OS di bahasa target (suara lokal mendukung penurunan pitch drastis ke nada pria)
+            const localRegional = regionalPool.find(v => v.localService);
+            if (localRegional) return localRegional;
+
+            // 3. Jika hanya ada 1 suara cloud perempuan (mis. Google Bahasa Indonesia yang mengabaikan pitch),
+            //    gunakan suara pria sejati agar perbedaan laki-laki vs perempuan tetap sangat jelas
+            const globalMale = voicesList.find(v => maleRegex.test(v.name) && !/female/i.test(v.name));
+            if (globalMale) return globalMale;
+
+            const globalLocal = voicesList.find(v => v.localService && !femaleRegex.test(v.name));
+            if (globalLocal) return globalLocal;
+
+            return regionalPool[0] || voicesList[0];
+        }
+    }
+
     function fallbackWebSpeech(voiceName, text, gender) {
         if (!('speechSynthesis' in window)) {
             showToast("Peramban Anda tidak mendukung pemutaran suara langsung.");
@@ -1635,7 +1709,6 @@
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         const langObj = languageData[currentLanguage] || languageData.id;
-        utterance.lang = langObj.code;
 
         let isFemale = gender === 'female';
         if (!gender) {
@@ -1643,24 +1716,12 @@
             isFemale = voiceMeta ? voiceMeta.gender === 'female' : true;
         }
 
-        // Cari suara yang cocok dengan gender di browser
-        const availableVoices = window.speechSynthesis.getVoices();
-        if (availableVoices && availableVoices.length > 0) {
-            const langVoices = availableVoices.filter(v => v.lang.startsWith(langObj.code.slice(0, 2)));
-            const pool = langVoices.length > 0 ? langVoices : availableVoices;
-            
-            let matchedVoice = null;
-            if (isFemale) {
-                matchedVoice = pool.find(v => /female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria|kore|aoede/i.test(v.name));
-            } else {
-                matchedVoice = pool.find(v => /male|pria|laki|david|george|mark|daniel|james|budi|puck|charon/i.test(v.name));
-                if (!matchedVoice) {
-                    matchedVoice = pool.find(v => !/female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria/i.test(v.name));
-                }
-            }
-            if (matchedVoice) {
-                utterance.voice = matchedVoice;
-            }
+        const matchedVoice = selectBrowserSpeechVoice(isFemale, langObj.code);
+        if (matchedVoice) {
+            utterance.voice = matchedVoice;
+            utterance.lang = matchedVoice.lang || langObj.code;
+        } else {
+            utterance.lang = langObj.code;
         }
 
         // Hitung variasi pitch spesifik nama agar setiap karakter punya suara unik
@@ -1669,15 +1730,16 @@
             charHash = (charHash << 5) - charHash + voiceName.charCodeAt(i);
             charHash |= 0;
         }
-        const delta = ((Math.abs(charHash) % 15) - 7) / 100;
+        const delta = ((Math.abs(charHash) % 16) - 8) / 100;
 
         if (isFemale) {
-            utterance.pitch = Math.max(1.05, Math.min(1.4, 1.22 + delta));
-            utterance.rate = 1.02;
+            utterance.pitch = Math.max(1.08, Math.min(1.42, 1.24 + delta));
+            utterance.rate = 1.03;
         } else {
             // Suara laki-laki wajib memiliki pitch rendah baritone/bass
-            utterance.pitch = Math.max(0.55, Math.min(0.82, 0.68 + delta));
-            utterance.rate = 0.94;
+            const baseMalePitch = (matchedVoice && matchedVoice.localService) ? 0.55 : 0.70;
+            utterance.pitch = Math.max(0.42, Math.min(0.84, baseMalePitch + delta));
+            utterance.rate = 0.93;
         }
 
         utterance.onend = () => stopCurrentPreview();
@@ -1829,30 +1891,21 @@
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         const langObj = languageData[langKey] || languageData.id;
-        utterance.lang = langObj.code;
 
         const isFemale = gender === 'female';
-        const availableVoices = window.speechSynthesis.getVoices();
-        if (availableVoices && availableVoices.length > 0) {
-            const langVoices = availableVoices.filter(v => v.lang.startsWith(langObj.code.slice(0, 2)));
-            const pool = langVoices.length > 0 ? langVoices : availableVoices;
-            let matched = null;
-            if (isFemale) {
-                matched = pool.find(v => /female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria|kore|aoede/i.test(v.name));
-            } else {
-                matched = pool.find(v => /male|pria|laki|david|george|mark|daniel|james|budi|puck|charon/i.test(v.name));
-                if (!matched) {
-                    matched = pool.find(v => !/female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria/i.test(v.name));
-                }
-            }
-            if (matched) utterance.voice = matched;
+        const matched = selectBrowserSpeechVoice(isFemale, langObj.code);
+        if (matched) {
+            utterance.voice = matched;
+            utterance.lang = matched.lang || langObj.code;
+        } else {
+            utterance.lang = langObj.code;
         }
 
         if (isFemale) {
             utterance.pitch = 1.25;
             utterance.rate = 1.0;
         } else {
-            utterance.pitch = 0.68;
+            utterance.pitch = (matched && matched.localService) ? 0.55 : 0.70;
             utterance.rate = 0.94;
         }
         window.speechSynthesis.speak(utterance);
@@ -1862,27 +1915,26 @@
         if (!('speechSynthesis' in window)) return;
         window.speechSynthesis.cancel();
         const langObj = languageData[langKey] || languageData.id;
-        const availableVoices = window.speechSynthesis.getVoices();
-        const langVoices = availableVoices.filter(v => v.lang.startsWith(langObj.code.slice(0, 2)));
-        const pool = langVoices.length > 0 ? langVoices : availableVoices;
-
-        const femaleVoice = pool.find(v => /female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria|kore|aoede/i.test(v.name));
-        let maleVoice = pool.find(v => /male|pria|laki|david|george|mark|daniel|james|budi|puck|charon/i.test(v.name));
-        if (!maleVoice) maleVoice = pool.find(v => !/female|wanita|perempuan|zira|siti|ayu|eva|samantha|victoria/i.test(v.name));
+        const femaleVoice = selectBrowserSpeechVoice(true, langObj.code);
+        const maleVoice = selectBrowserSpeechVoice(false, langObj.code);
 
         linesData.forEach((line) => {
             const isSpk1 = line.speaker === 1;
             const gender = isSpk1 ? spk1Gender : spk2Gender;
             const isFemale = gender === 'female';
             const utterance = new SpeechSynthesisUtterance(line.text);
-            utterance.lang = langObj.code;
+            const selected = isFemale ? femaleVoice : maleVoice;
+            if (selected) {
+                utterance.voice = selected;
+                utterance.lang = selected.lang || langObj.code;
+            } else {
+                utterance.lang = langObj.code;
+            }
             if (isFemale) {
-                if (femaleVoice) utterance.voice = femaleVoice;
                 utterance.pitch = 1.25;
                 utterance.rate = 1.0;
             } else {
-                if (maleVoice) utterance.voice = maleVoice;
-                utterance.pitch = 0.68;
+                utterance.pitch = (selected && selected.localService) ? 0.55 : 0.70;
                 utterance.rate = 0.94;
             }
             window.speechSynthesis.speak(utterance);
@@ -2765,6 +2817,30 @@
         const searchInput = document.getElementById('search-saved-clones-input');
         const loadDemoBtn = document.getElementById('load-demo-clones-btn');
 
+        const micPermissionAlert = document.getElementById('mic-permission-alert');
+        const micFallbackUploadBtn = document.getElementById('mic-fallback-upload-btn');
+
+        const checkMicPermissionState = async () => {
+            if (!navigator.permissions || !navigator.permissions.query) return 'prompt';
+            try {
+                const perm = await navigator.permissions.query({ name: 'microphone' });
+                if (perm.state === 'denied') {
+                    if (micPermissionAlert) micPermissionAlert.classList.remove('hidden');
+                } else {
+                    if (micPermissionAlert) micPermissionAlert.classList.add('hidden');
+                }
+                return perm.state;
+            } catch {
+                return 'prompt';
+            }
+        };
+
+        if (micFallbackUploadBtn) {
+            micFallbackUploadBtn.addEventListener('click', () => {
+                tabUploadBtn.click();
+            });
+        }
+
         // Switch Input Tabs
         tabUploadBtn.addEventListener('click', () => {
             tabUploadBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all bg-white text-[#800020] shadow-xs flex items-center justify-center gap-1.5';
@@ -2778,6 +2854,7 @@
             tabUploadBtn.className = 'flex-1 py-2 text-xs font-bold rounded-lg transition-all text-zinc-600 hover:text-zinc-900 flex items-center justify-center gap-1.5';
             recordView.classList.remove('hidden');
             uploadView.classList.add('hidden');
+            checkMicPermissionState();
         });
 
         // Set audio source in player
@@ -2835,12 +2912,21 @@
         // Microphone Recording
         startRecordBtn.addEventListener('click', async () => {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                showToast('Browser Anda tidak mendukung perekaman audio langsung.');
+                if (micPermissionAlert) micPermissionAlert.classList.remove('hidden');
+                showToast('Peramban Anda tidak mendukung perekaman mikrofon langsung. Gunakan tab Unggah File Audio.');
+                return;
+            }
+
+            const permState = await checkMicPermissionState();
+            if (permState === 'denied') {
+                statusText.textContent = 'Izin mikrofon masih diblokir oleh peramban. Aktifkan izin mic atau unggah file audio.';
+                showToast('Izin mikrofon diblokir di peramban. Aktifkan izin mic atau gunakan tab Unggah File Audio.');
                 return;
             }
 
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (micPermissionAlert) micPermissionAlert.classList.add('hidden');
                 recordedAudioChunks = [];
                 const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
                 mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -2873,18 +2959,19 @@
                 }, 1000);
 
             } catch (err) {
-                console.error("Mic access error:", err);
-                const isPermissionDenied = err.name === 'NotAllowedError' || 
-                                          err.name === 'PermissionDeniedError' || 
-                                          err.name === 'SecurityError' ||
-                                          (err.message && /denied|permission/i.test(err.message));
+                console.warn("Mic access unavailable:", err?.name || err?.message || err);
+                const isPermissionDenied = err?.name === 'NotAllowedError' || 
+                                          err?.name === 'PermissionDeniedError' || 
+                                          err?.name === 'SecurityError' ||
+                                          (err?.message && /denied|permission/i.test(err.message));
+                if (micPermissionAlert) micPermissionAlert.classList.remove('hidden');
                 if (isPermissionDenied) {
-                    showToast('Izin mikrofon belum aktif di peramban. Anda dapat mengaktifkannya di izin peramban atau unggah file vokal langsung di tab ini.', true);
+                    statusText.textContent = 'Akses mikrofon tidak diizinkan. Aktifkan izin mic di peramban atau unggah file audio.';
+                    showToast('Izin mikrofon belum aktif di peramban. Silakan izinkan mic atau unggah file audio.');
                 } else {
-                    showToast('Gagal mengakses mikrofon: ' + (err.message || 'Izin belum tersedia'));
+                    statusText.textContent = 'Perangkat mikrofon tidak tersedia. Gunakan opsi unggah file audio.';
+                    showToast('Mikrofon tidak dapat diakses: ' + (err?.message || 'Perangkat tidak tersedia'));
                 }
-                // Alihkan secara otomatis ke tab Unggah File Audio agar pengguna tidak terhenti
-                tabUploadBtn.click();
             }
         });
 
@@ -3228,7 +3315,7 @@
                 setActiveNav('page-tulisan-ke-suara');
                 
                 // Set voice select di halaman Tulisan ke Suara
-                const ttsSelect = document.getElementById('tts-voice-select');
+                const ttsSelect = document.querySelector('#tts-audio-generator .voice-select');
                 if (ttsSelect) {
                     ttsSelect.value = clone.id;
                     ttsSelect.dispatchEvent(new Event('change'));
