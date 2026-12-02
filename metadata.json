@@ -1,6 +1,6 @@
 {
   "name": "NaturalVoiceAI",
   "description": "Tools AI untuk membuat audio voice over profesional untuk promosi dan konten media sosial dengan tema merah marun hitam putih, uji coba suara (play preview), dan pilihan mode Bahasa Indonesia, Inggris, dan Melayu.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -87,7 +87,7 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const resolved = resolveVoiceConfig(voice, gender);
-    const cacheKey = `${resolved.baseVoice}_${resolved.gender}_${lang}_${text.trim()}_${style || ''}`;
+    const cacheKey = `${resolved.baseVoice}_${resolved.gender}_${lang}_${text.trim()}_${style || ''}_${promptModifier || ''}`;
 
     if (ttsCache.has(cacheKey)) {
       return res.json(ttsCache.get(cacheKey));
@@ -95,10 +95,14 @@ app.post('/api/tts', async (req, res) => {
 
     const langName = lang === 'en' ? 'English' : (lang === 'ms' ? 'Malay (Bahasa Melayu)' : 'Indonesian (Bahasa Indonesia)');
     const voiceGenderLabel = resolved.gender === 'male' ? 'male' : 'female';
-    const styleDirective = style ? `with emotion and style: ${style}` : resolved.styleHint;
-    const cloneDirective = promptModifier ? `(${promptModifier})` : '';
-
-    const spokenPrompt = `You are a professional voiceover artist with a ${voiceGenderLabel} voice. Read the following text in ${langName} in a natural, high-definition ${voiceGenderLabel} vocal tone ${styleDirective} ${cloneDirective}: "${text}"`;
+    const styleDirective = [
+      `Spoken in ${langName}`,
+      `${voiceGenderLabel} voice`,
+      style || resolved.styleHint,
+      promptModifier || '',
+    ]
+      .filter(Boolean)
+      .join(', ');
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.8-flash-lite-tts',
@@ -107,7 +111,7 @@ app.post('/api/tts', async (req, res) => {
           role: 'user',
           parts: [
             {
-              text: spokenPrompt,
+              text: text.trim(),
               speechMetadata: {
                 style: styleDirective,
               },
@@ -144,7 +148,20 @@ app.post('/api/tts', async (req, res) => {
     res.json(result);
   } catch (err: any) {
     console.error('Error generating TTS:', err);
-    res.status(500).json({ error: err.message || 'Gagal membuat audio voice over.' });
+    const errMsg = err?.message || '';
+    if (
+      err?.status === 429 ||
+      errMsg.includes('429') ||
+      errMsg.includes('quota') ||
+      errMsg.includes('RESOURCE_EXHAUSTED') ||
+      errMsg.includes('limit: 10')
+    ) {
+      return res.json({
+        quotaExceeded: true,
+        message: 'Batas kuota harian Gemini TTS Free Tier (10 request/hari) telah tercapai.',
+      });
+    }
+    res.status(500).json({ error: errMsg || 'Gagal membuat audio voice over.' });
   }
 });
 
@@ -190,7 +207,6 @@ app.post('/api/dialog-tts', async (req, res) => {
         },
       ],
       config: {
-        systemInstruction: `You are directing a high-quality two-speaker dialogue in ${langName}. Speaker 1 is a ${spk1.gender} voice and Speaker 2 is a ${spk2.gender} voice. Keep both voices distinct, clear, expressive, and conversational.`,
         responseModalities: ['AUDIO'],
         speechConfig: {
           multiSpeakerVoiceConfig: {
@@ -224,7 +240,20 @@ app.post('/api/dialog-tts', async (req, res) => {
     res.json({ audioBase64, mimeType });
   } catch (err: any) {
     console.error('Error generating dialog TTS:', err);
-    res.status(500).json({ error: err.message || 'Gagal membuat audio dialog.' });
+    const errMsg = err?.message || '';
+    if (
+      err?.status === 429 ||
+      errMsg.includes('429') ||
+      errMsg.includes('quota') ||
+      errMsg.includes('RESOURCE_EXHAUSTED') ||
+      errMsg.includes('limit: 10')
+    ) {
+      return res.json({
+        quotaExceeded: true,
+        message: 'Batas kuota harian Gemini TTS Free Tier (10 request/hari) telah tercapai.',
+      });
+    }
+    res.status(500).json({ error: errMsg || 'Gagal membuat audio dialog.' });
   }
 });
 
